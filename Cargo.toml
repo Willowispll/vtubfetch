@@ -1,0 +1,15 @@
+[package]
+name = "vtubfetch"
+version = "0.2.4"
+edition = "2024"
+
+[dependencies]
+serde_json = { version = "1.0.99" }
+reqwest = { version = "0.12.22", features = ["blocking"] }
+select = { version = "0.6.1" }
+serde = { version = "1.0.219", features = ["derive"] }
+image = "0.24.9"
+rascii_art = "0.4.5"
+yansi = "1.0.1"
+bytes = "1.10.1"
+html5ever = "0.26.0"
