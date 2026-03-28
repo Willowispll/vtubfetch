@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use rascii_art::{RenderOptions, render_image_to};
 use select::node::{Children, Node};
-use select::{document::Document, predicate, predicate::{Attr, Class, Name}};
+use select::{document::Document, predicate, predicate::{Attr, Name}};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -42,15 +42,34 @@ fn main() {
         .into_iter()
         .collect();
 
-    let path = std::env::args().nth(1).expect("no path given");
-    let link = "https://virtualyoutuber.fandom.com/wiki/Special:Search?scope=internal&navigationSearch=true&query=".to_string() + &path;
+    let path = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    let vtuber_name = path.replace(" ", "_");
+    let api_url = format!(
+        "https://virtualyoutuber.fandom.com/api.php?action=parse&page={}&prop=text&format=json",
+        vtuber_name
+    );
 
-    let body: String = reqwest::blocking::get(link)
-        .expect("error while gathering a search link")
-        .text()
-        .expect("error text");
-    let html = body.as_str();
-    let bind = Document::from(html);
+    #[derive(Deserialize)]
+    struct ApiResponse {
+        parse: ParseContent,
+    }
+
+    #[derive(Deserialize)]
+    struct ParseContent {
+        text: TextContent,
+    }
+
+    #[derive(Deserialize)]
+    struct TextContent {
+        #[serde(rename = "*")]
+        html: String,
+    }
+
+    let api_response: ApiResponse = reqwest::blocking::get(&api_url)
+        .expect("error while fetching from API")
+        .json()
+        .expect("error parsing API response");
+    let bind = Document::from(api_response.parse.text.html.as_str());
 
     let vtuber = info_gathering(bind);
 
@@ -182,22 +201,6 @@ fn info_gathering(bind: Document) -> Vtuber {
 
         output
     }
-
-    let search_link = bind
-        .find(Class("unified-search__result__title"))
-        .filter_map(|n| n.attr("href"))
-        .next();
-    let var_search_link: String = match search_link {
-        Some(search_link) => search_link.to_string(),
-        None => "error while gathering a search link".to_string(),
-    };
-
-    let body: String = reqwest::blocking::get(var_search_link)
-        .expect("error while gathering a search link")
-        .text()
-        .expect("error text");
-    let html = body.as_str();
-    let bind = Document::from(html);
 
     let name = bind
         .find(Attr("data-source", "title1"))
