@@ -1,7 +1,11 @@
 use bytes::Bytes;
 use rascii_art::{RenderOptions, render_image_to};
 use select::node::{Children, Node};
-use select::{document::Document, predicate, predicate::{Attr, Name}};
+use select::{
+    document::Document,
+    predicate,
+    predicate::{Attr, Name},
+};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -36,42 +40,75 @@ struct VtuberDetails {
     emoji: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ApiResponse {
+    parse: ParseContent,
+}
+
+#[derive(Deserialize)]
+struct ParseContent {
+    text: TextContent,
+}
+
+#[derive(Deserialize)]
+struct TextContent {
+    #[serde(rename = "*")]
+    html: String,
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    query: SearchQuery,
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    search: Vec<SearchResult>,
+}
+
+#[derive(Deserialize)]
+struct SearchResult {
+    title: String,
+}
+
 fn main() {
     let home_dir = home_dir().expect("home dir");
     let cache_dir: PathBuf = [&home_dir, Path::new(".cache/vtubfetch/")]
         .into_iter()
         .collect();
 
-    let path = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let vtuber_name = path.replace(" ", "_");
-    let api_url = format!(
-        "https://virtualyoutuber.fandom.com/api.php?action=parse&page={}&prop=text&format=json",
-        vtuber_name
-    );
-
-    #[derive(Deserialize)]
-    struct ApiResponse {
-        parse: ParseContent,
+    let query = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    if query.is_empty() {
+        eprintln!("Usage: vtubfetch <VTuber name>");
+        std::process::exit(1);
     }
 
-    #[derive(Deserialize)]
-    struct ParseContent {
-        text: TextContent,
-    }
+    let page_name = query.replace(" ", "_");
 
-    #[derive(Deserialize)]
-    struct TextContent {
-        #[serde(rename = "*")]
-        html: String,
-    }
-
-    let api_response: ApiResponse = reqwest::blocking::get(&api_url)
-        .expect("error while fetching from API")
-        .json()
-        .expect("error parsing API response");
-    let bind = Document::from(api_response.parse.text.html.as_str());
-
-    let vtuber = info_gathering(bind);
+    let vtuber = match fetch_vtuber(&page_name) {
+        Some(v) => v,
+        None => {
+            let results = search_vtuber(&query);
+            let mut found = None;
+            for title in &results {
+                if let Some(v) = fetch_vtuber(&title.replace(" ", "_")) {
+                    found = Some(v);
+                    break;
+                }
+            }
+            match found {
+                Some(v) => v,
+                None => {
+                    if results.is_empty() {
+                        eprintln!("No VTuber found matching '{}'", query);
+                    } else {
+                        eprintln!("Could not fetch any results for '{}'", query);
+                    }
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
 
     let vt_path: PathBuf = [&cache_dir, Path::new(&vtuber.name.clone().unwrap())]
         .into_iter()
@@ -218,7 +255,7 @@ fn info_gathering(bind: Document) -> Vtuber {
         .map(|n| n.inner_html())
         .next();
     get_var_div!(debut_date, Some, strip_sup);
-    
+
     let retirement_date = bind
         .find(Attr("data-source", "retirement_date"))
         .map(|n| n.inner_html())
@@ -291,7 +328,7 @@ fn info_gathering(bind: Document) -> Vtuber {
         .map(|n| n.inner_html())
         .next();
     get_var_figcaption!(image_quote, |n| Some(n.text()));
-    
+
     Vtuber {
         name,
         image_url,
@@ -320,6 +357,32 @@ fn download_image(image_url: String) -> Bytes {
         .expect("Unable to get image")
 }
 
+fn fetch_vtuber(page_name: &str) -> Option<Vtuber> {
+    let url = format!(
+        "https://virtualyoutuber.fandom.com/api.php?action=parse&page={}&prop=text&format=json",
+        page_name
+    );
+    let api_response: ApiResponse = reqwest::blocking::get(&url).ok()?.json().ok()?;
+    let doc = Document::from(api_response.parse.text.html.as_str());
+    let vtuber = info_gathering(doc);
+    vtuber.name.is_some().then_some(vtuber)
+}
+
+fn search_vtuber(query: &str) -> Vec<String> {
+    let url = format!(
+        "https://virtualyoutuber.fandom.com/api.php?action=query&list=search&srsearch={}&format=json",
+        query
+    );
+    let resp: SearchResponse = match reqwest::blocking::get(&url) {
+        Ok(r) => match r.json() {
+            Ok(j) => j,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+    resp.query.search.into_iter().map(|r| r.title).collect()
+}
+
 fn image_to_ascii(image_bytes: &[u8]) -> String {
     let image = image::load_from_memory(image_bytes).expect("Unable to decode image");
 
@@ -340,12 +403,23 @@ fn image_to_ascii(image_bytes: &[u8]) -> String {
     buffer
 }
 
-fn print_details(image_buffer: String, details: VtuberDetails, name: Option<String>, image_quote: Option<String>) {
+fn print_details(
+    image_buffer: String,
+    details: VtuberDetails,
+    name: Option<String>,
+    image_quote: Option<String>,
+) {
     let image_lines = image_buffer.lines();
     let contents: Vec<(&str, Option<Cow<str>>)> = vec![
         ("Name", name.map(Into::into)),
         ("Original Name", details.original_name.map(Into::into)),
-        ("Debut Date", details.debut_date.map(|x| x.replace("YouTube: ", "")).map(Into::into)),
+        (
+            "Debut Date",
+            details
+                .debut_date
+                .map(|x| x.replace("YouTube: ", ""))
+                .map(Into::into),
+        ),
         ("Retirement Date", details.retirement_date.map(Into::into)),
         ("Quote", image_quote.map(Into::into)),
         ("Nicknames", details.nicknames.map(Into::into)),
