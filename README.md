@@ -1,10 +1,17 @@
-Fetch your fav vtubers
+# vtubfetch
+Fetch your favorite VTubers from the terminal.
 
 ![img.png](img.png)
 
-steps to use:
-1. clone repo
-2. cargo install --path "path"
-3. vtubfetch "name of vtuber"
+### Installation
+git clone https://github.com/willowispll/vtubfetch
 
-(still in beta tho)
+cd vtubfetch
+
+cargo install --path 
+
+### Usage
+vtubfetch name
+
+### Status
+vtubfetch is still in development.
